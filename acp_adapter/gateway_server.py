@@ -126,6 +126,9 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
         self._background_turns_supported = False
         self._background_turn_ids = {}
         self._background_turn_done = {}
+        # (session, input_id) this editor submitted, latest 256: another surface's turns are shown here.
+        self._own_inputs = {}
+        self._projection_lock = asyncio.Lock()
 
     def on_connect(self, conn):
         self._conn = conn
@@ -351,6 +354,10 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
 
     async def _resume(self, cwd, held_id, mcp_servers):
         client = await self._client()
+        async with self._projection_lock:
+            return await self._resume_locked(client, cwd, held_id, mcp_servers)
+
+    async def _resume_locked(self, client, cwd, held_id, mcp_servers):
         from acp_adapter.catalog import logical_session_id
         from hermes_cli.gateway_client import GatewayRPCError
         session_id = await asyncio.to_thread(logical_session_id, self._home / "state.db", held_id)
@@ -382,15 +389,19 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
             # capability, idle only), as the workspace move above, instead of refusing the thread.
             await self._rebind_editor_mcp(client, session_id, resume_params['editor'])
             snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
+        if self._conn and any(m.get('archived_truncated') for m in snapshot['messages']):
+            from acp_adapter.gateway_history import complete_history
+            snapshot = await complete_history(client, session_id, snapshot, resume_params)
         await self._adopt(session_id, snapshot)
         if 'editor' in resume_params:
             self._editor_mcp[session_id] = resume_params['editor']
         from acp_adapter.server import _history_replay_updates
         if self._conn:
-            # The editor replays the live transcript in stored order, as main's ACP did; archived rows
-            # (summarized away by a compression) are display-only.
-            live = sorted((m for m in snapshot["messages"] if not m.get("archived")), key=lambda m: m.get("row_id") or 0)
-            for update in _history_replay_updates(live):
+            # Loading rebuilds the editor's display, not the model context. Keep archived display
+            # rows and the owner's ordering; model-only compaction merges have visible originals.
+            messages = snapshot["messages"]
+            display = [m for m in messages if not (m.get("display_metadata") or {}).get("model_only")]
+            for update in _history_replay_updates(display):
                 await self._conn.session_update(session_id=held_id, update=update)
         for pending in snapshot.get("prompts", []):
             self._permission(session_id, pending)
@@ -677,6 +688,7 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
         submit = {'text': text}
         if attachments:
             submit['attachments'] = attachments
+        self._remember_own_input(session_id, input_id)
         self._submitting.add(session_id)
         try:
             # Inside the try: a failed reconnect is as ambiguous for a retained identity as a lost ack.
@@ -944,20 +956,23 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
                 frame = await gateway.events.get()
                 if isinstance(frame, Exception):
                     raise frame
-                if isinstance(frame, tuple):  # a post-ack recovery (``_after_ack``), behind every frame so far
-                    await self._recover(*frame)
-                    continue
-                event = frame.get("params", {})
-                sid = event.get("session_id")
-                snapshot = self._snapshots.get(sid)
-                if snapshot is None:
-                    continue
-                epoch, seq = event.get("replay_epoch"), event.get("seq", 0)
-                if epoch == snapshot.get("replay_epoch") and seq <= snapshot.get("last_sequence", 0):
-                    continue
-                snapshot.update(replay_epoch=epoch, last_sequence=seq,
-                    execution_generation=event.get("execution_generation", snapshot.get("execution_generation")))
-                await self._project(event)
+                # Loading may span several history frames. Its snapshot must paint before later
+                # live events; the transport reader continues receiving RPC replies independently.
+                async with self._projection_lock:
+                    if isinstance(frame, tuple):  # a post-ack recovery, behind every frame so far
+                        await self._recover(*frame)
+                        continue
+                    event = frame.get("params", {})
+                    sid = event.get("session_id")
+                    snapshot = self._snapshots.get(sid)
+                    if snapshot is None:
+                        continue
+                    epoch, seq = event.get("replay_epoch"), event.get("seq", 0)
+                    if epoch == snapshot.get("replay_epoch") and seq <= snapshot.get("last_sequence", 0):
+                        continue
+                    snapshot.update(replay_epoch=epoch, last_sequence=seq,
+                        execution_generation=event.get("execution_generation", snapshot.get("execution_generation")))
+                    await self._project(event)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -978,6 +993,7 @@ class GatewayACPAgent(GatewayReplyMixin, GatewayBackgroundMixin, acp.Agent):
         sid, editor_id = event["session_id"], self._editor_id(event["session_id"])
         aid = event.get("admission_id")
         if kind == 'message.start':
+            await self._outside_prompt(sid, editor_id, aid, payload)
             await self._background_turn_start(sid, editor_id, aid, payload)
             return
         if kind in {"session.info", "session.updated", "session.usage", "session.tools_changed"}:

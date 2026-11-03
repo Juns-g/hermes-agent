@@ -162,6 +162,7 @@ class AuthorityConnection:
         self.replay_cursors = {}
         self.handed_back = set()  # sessions this live client detached without closing (the TUI's switcher)
         self._identity, self._operator, self._siblings = identity, operator, {}
+        self.history_read = None
         authority.events[self.actor.transport_id] = transport
 
     @property
@@ -261,6 +262,8 @@ class AuthorityConnection:
         handlers['complete.path'] = partial(complete_path, self)
         from gateway.session_prune import prune
         handlers['session.prune'] = partial(prune, self)
+        from gateway.session_history_pages import history_page
+        handlers['session.history.page'] = partial(history_page, self)
         from gateway.session_usage import stats
         handlers['session.stats'] = partial(stats, self)
         from gateway.session_active_list import active_list
@@ -942,6 +945,7 @@ class AuthorityConnection:
             params["prompt_id"], {"answer": params["answer"]}, kind="clarify")
 
     async def close(self):
+        self.history_read = None
         for sibling in self._siblings.values():
             await sibling.close()
         self._siblings.clear()

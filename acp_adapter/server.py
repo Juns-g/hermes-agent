@@ -118,8 +118,10 @@ def _history_message_chunk(role: str, message: dict[str, Any]) -> UserMessageChu
     if not text:
         return None
     cls, session_update = _HISTORY_CHUNK_TYPES[role]
+    message_id = message.get("message_uid") or message.get("row_id") or message.get("_row_id")
     return cls(
         session_update=session_update, content=TextContentBlock(type="text", text=text),
+        message_id=str(message_id) if message_id is not None else None,
         field_meta=_history_summary_meta(message, text),
     )
 

@@ -18,6 +18,22 @@ class CanonicalSessionParams(ProfileParams):
     session_id: str
 
 
+class CanonicalHistoryPageParams(CanonicalSessionParams):
+    replay_epoch: str
+    last_sequence: int
+    cursor: str | None = None
+
+
+class CanonicalHistoryPageResult(Result):
+    data: str
+    cursor: str | None
+
+
+canonical_method('session.history.page', params=CanonicalHistoryPageParams, result=CanonicalHistoryPageResult,
+                 doc='Connection-owned ASCII JSON fragments of full canonical display rows, fenced to a resume watermark. '
+                     'Concatenate data through cursor=null before decoding; a changed transcript refuses history_changed.')
+
+
 class CanonicalCreateParams(ProfileParams):
     request_id: str | None = None
     source: Literal['cli', 'tui', 'gui', 'acp', 'tool', 'oneshot'] = 'cli'

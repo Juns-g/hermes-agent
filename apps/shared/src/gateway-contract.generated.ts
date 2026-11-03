@@ -4969,6 +4969,17 @@ export interface WorkerPersistParams {
 }
 /** The operation's durable receipt (``message_id`` for an append, delegation results, …). */
 export type WorkerPersistResult = Record<string, unknown>
+export interface CanonicalHistoryPageParams {
+  profile?: string | null
+  session_id: string
+  replay_epoch: string
+  last_sequence: number
+  cursor?: string | null
+}
+export interface CanonicalHistoryPageResult {
+  data: string
+  cursor: string | null
+}
 export interface CanonicalCreateParams {
   profile?: string | null
   request_id?: string | null
@@ -6891,6 +6902,8 @@ export interface CanonicalRpcMethods {
   'session.events.since': { params: CanonicalEventsParams; result: CanonicalEventsResult }
   /** The /save transcript rendered for the client to write (the gateway writes nothing). */
   'session.export': { params: SessionExportParams; result: SessionExportResult }
+  /** Connection-owned ASCII JSON fragments of full canonical display rows, fenced to a resume watermark. Concatenate data through cursor=null before decoding; a changed transcript refuses history_changed. */
+  'session.history.page': { params: CanonicalHistoryPageParams; result: CanonicalHistoryPageResult }
   /** Frozen launch policy projection of one local session. */
   'session.info': { params: CanonicalSessionInfoParams; result: CanonicalSessionInfo }
   'session.interrupt': { params: CanonicalControlParams; result: CanonicalSessionHandle }
@@ -6950,6 +6963,7 @@ export const CANONICAL_RPC_METHODS = [
   'session.detach',
   'session.events.since',
   'session.export',
+  'session.history.page',
   'session.info',
   'session.interrupt',
   'session.list',
