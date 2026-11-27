@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import RootModel
 
 from .base import JsonValue, Params, Result
-from .common import ProfileParams, TranscriptMessage
+from .common import CanonicalClientIdentity, ProfileParams, TranscriptMessage
 from .connectors_operation import ConnectionRequestPayload
 from .sessions import OpenRequestEntry, TodoState
 from .canonical import (AdmissionStatus, CanonicalClientLabel, CanonicalSessionRef, PromptResponseResult,
@@ -33,14 +33,6 @@ class CanonicalHistoryPageResult(Result):
 canonical_method('session.history.page', params=CanonicalHistoryPageParams, result=CanonicalHistoryPageResult,
                  doc='Connection-owned ASCII JSON fragments of full canonical display rows, fenced to a resume watermark. '
                      'Concatenate data through cursor=null before decoding; a changed transcript refuses history_changed.')
-
-
-class CanonicalClientIdentity(Params):
-    """A client naming itself: ``name`` matches ``[a-z0-9][a-z0-9._-]{0,63}``, ``version`` is 1-64
-    printable ASCII without spaces. Attribution only (owners advertising ``session-client-v1``)."""
-
-    name: str
-    version: str | None = None
 
 
 class CanonicalCreateParams(ProfileParams):
